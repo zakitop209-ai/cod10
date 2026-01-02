@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<title>cod1 | Secure Chat</title>
+
+<style>
+*{box-sizing:border-box;user-select:none}
+body{
+    margin:0;height:100vh;
+    display:flex;justify-content:center;align-items:center;
+    background:linear-gradient(135deg,#0f2027,#203a43,#2c5364);
+    font-family:Tahoma;color:#fff;
+}
+.chat{
+    width:430px;max-width:95%;
+    background:rgba(0,0,0,.7);
+    border-radius:20px;
+    padding:15px;
+    display:flex;flex-direction:column;
+    box-shadow:0 0 40px black;
+}
+h2{text-align:center;color:#00ffd5;margin:4px 0}
+#info{text-align:center;font-size:13px;color:#aaa}
+#timer{text-align:center;font-size:12px;color:#ffcc00;margin-bottom:4px;}
+.top,.bottom,.actions{display:flex;gap:6px;margin:6px 0}
+input,button{
+    padding:8px;border-radius:10px;border:none;outline:none;
+}
+button{background:#00ffd5;font-weight:bold;cursor:pointer}
+button:hover{background:#00c9aa}
+.danger{background:#ff5c5c;color:#fff}
+
+#messages{
+    flex:1;background:#111;border-radius:14px;
+    padding:10px;overflow-y:auto;
+}
+.msg{
+    background:#00ffd5;color:#000;
+    padding:6px 10px;border-radius:10px;
+    margin:5px 0;max-width:85%;
+}
+.me{margin-left:auto;background:#4dffdf}
+.sys{text-align:center;font-size:12px;color:#777}
+
+img,video,audio{
+    max-width:100%;
+    border-radius:10px;
+    margin-top:4px;
+}
+</style>
+</head>
+
+<body>
+<div class="chat">
+<h2>cod1 🔐</h2>
+<div id="info">👥 المتصلون: 0</div>
+<div id="timer">🕒 المسح التلقائي بعد: 3:00</div>
+
+<div class="top">
+    <input id="name" placeholder="اسمك">
+    <input id="room" placeholder="كود الغرفة">
+    <button onclick="join()">دخول</button>
+</div>
+
+<div class="actions">
+    <button class="danger" onclick="clearMessages()">🧹 مسح الآن</button>
+    <button onclick="startRec()">🎤 تسجيل صوت</button>
+    <input type="file" id="file" hidden>
+    <button onclick="file.click()">📎 صورة / فيديو</button>
+</div>
+
+<div id="messages"></div>
+
+<div class="bottom">
+    <input id="msg" placeholder="اكتب رسالة">
+    <button onclick="send()">إرسال</button>
+</div>
+</div>
+
+<script>
+let channel,key,username;
+let users=new Set();
+const myId=Math.random().toString(36).slice(2);
+let recorder,chunks=[];
+let autoClearSeconds=180; // 3 دقائق
+let timerInterval=null;
+
+document.addEventListener("copy",e=>e.preventDefault());
+
+function updateCount(){info.textContent="👥 المتصلون: "+users.size;}
+
+function crypt(t){
+    let r=""; for(let i=0;i<t.length;i++)
+        r+=String.fromCharCode(t.charCodeAt(i)^key.charCodeAt(i%key.length));
+    return btoa(r);
+}
+function decrypt(t){
+    t=atob(t);let r="";
+    for(let i=0;i<t.length;i++)
+        r+=String.fromCharCode(t.charCodeAt(i)^key.charCodeAt(i%key.length));
+    return r;
+}
+
+function add(el){messages.appendChild(el);messages.scrollTop=messages.scrollHeight;}
+function sys(text){let d=document.createElement("div");d.className="sys";d.textContent=text;add(d);}
+
+function startTimer(){
+    if(timerInterval) clearInterval(timerInterval);
+    let seconds=autoClearSeconds;
+    function updateDisplay(){ 
+        let m=Math.floor(seconds/60); let s=seconds%60;
+        timer.textContent=`🕒 المسح التلقائي بعد: ${m}:${s<10?"0"+s:s}`;
+    }
+    updateDisplay();
+    timerInterval=setInterval(()=>{
+        seconds--;
+        if(seconds<=0){clearMessages();seconds=autoClearSeconds;sys("🧹 تم مسح الرسائل تلقائيًا");}
+        updateDisplay();
+    },1000);
+}
+
+function join(){
+    key=room.value; username=name.value||"مجهول";
+    if(!key) return;
+
+    channel=new BroadcastChannel("cod1-"+key);
+    channel.onmessage=e=>{
+        let d=e.data;
+        if(d.type=="join"){users.add(d.id);updateCount();sys("🔔 "+d.name+" دخل")}
+        if(d.type=="leave"){users.delete(d.id);updateCount();sys("🚪 "+d.name+" خرج")}
+        if(d.type=="msg"){let m=document.createElement("div");m.className="msg";m.textContent=d.name+": "+decrypt(d.text);add(m);}
+        if(d.type=="media"){
+            let el;
+            if(d.mediaType=="img") el=document.createElement("img");
+            if(d.mediaType=="video"){el=document.createElement("video");el.controls=true;}
+            if(d.mediaType=="audio"){el=document.createElement("audio");el.controls=true;}
+            el.src=d.data;
+            add(el);
+        }
+    };
+
+    users.add(myId);updateCount();
+    channel.postMessage({type:"join",id:myId,name:username});
+    sys("🔐 دخلت الغرفة");
+
+    startTimer();
+}
+
+function send(){
+    if(!msg.value||!channel) return;
+    channel.postMessage({type:"msg",text:crypt(msg.value),name:username});
+    let d=document.createElement("div"); d.className="msg me"; d.textContent="أنا: "+msg.value; add(d); msg.value="";
+}
+
+file.onchange=()=>{
+    let f=file.files[0];
+    let r=new FileReader();
+    r.onload=()=>{
+        let type=f.type.startsWith("image")?"img":f.type.startsWith("video")?"video":"";
+        if(!type) return;
+        channel.postMessage({type:"media",mediaType:type,data:r.result});
+        let el=document.createElement(type=="img"?"img":"video");
+        if(type=="video") el.controls=true;
+        el.src=r.result;
+        add(el);
+    };
+    r.readAsDataURL(f);
+};
+
+function startRec(){
+    navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{
+        recorder=new MediaRecorder(s); recorder.start(); sys("🎤 تسجيل صوت...");
+        recorder.ondataavailable=e=>chunks.push(e.data);
+        recorder.onstop=()=>{
+            let blob=new Blob(chunks,{type:"audio/webm"}); chunks=[];
+            let url=URL.createObjectURL(blob);
+            channel.postMessage({type:"media",mediaType:"audio",data:url});
+            let a=document.createElement("audio"); a.controls=true; a.src=url; add(a);
+        };
+        setTimeout(()=>recorder.stop(),5000);
+    });
+}
+
+function clearMessages(){
+    messages.innerHTML=""; sys("🧹 تم المسح يدويًا");
+}
+
+window.onbeforeunload=()=>{
+    if(channel) channel.postMessage({type:"leave",id:myId,name:username});
+};
+</script>
+</body>
+</html>
+/body>
+</html>
